@@ -148,7 +148,7 @@ The plugin asks Google for your model list with your credentials, sends inferenc
 
 The plugin's development history is at [github.com/Yaka88/google_vertex_plugin](https://github.com/Yaka88/google_vertex_plugin); releases are served from this repository.
 
-- **0.2.8** — Brings in the official 0.2.6 and 0.2.7: a failed `gcloud` call reports its exit code and a known reason and never echoes its output, and an expired Console session pauses credit reads until **Retry credits** or a new sign-in. The fork's own credits fixes are kept: the page is read again after the Console reloads it, and a trial account counts its welcome credit but not a monthly benefit.
+- **0.2.7** — The official 0.2.6 and 0.2.7 are merged in: a failed `gcloud` call reports its exit code and a known reason and never echoes its output, and an expired Console session pauses credit reads until **Retry credits** or a new sign-in. The fork's own credits fixes are kept: the page is read again after the Console reloads it, and a trial account counts its welcome credit but not a monthly benefit.
 - **0.2.4** — The credits page is read again after the Console reloads it, and a trial account counts its welcome credit but not a monthly benefit.
 - **0.2.3** — A Linux zombie process no longer holds the plugin's profile lock.
 - **0.2.2** — A 401 is retried with a fresh token without buffering every response body.

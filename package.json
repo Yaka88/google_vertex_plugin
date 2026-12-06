@@ -1,6 +1,6 @@
 {
   "name": "@magpie-community/opencode-gcp-ai-auth",
-  "version": "0.2.8",
+  "version": "0.2.7",
   "description": "Vertex AI models and Google Cloud promotional credits, signed with your own gcloud / ADC login",
   "type": "module",
   "main": "./opencode.mjs",
