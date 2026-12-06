@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { defaultProfile, validateProject } from "./lib/browser.mjs"
+import { CONSOLE_SIGN_IN_REQUIRED, defaultProfile, validateProject } from "./lib/browser.mjs"
 import { resolveIdentity, startLogin, tokenProvider, identityOf } from "./lib/credentials.mjs"
 import { consoleAccountFor, fetchCredits, usageOf } from "./lib/credits.mjs"
 import { hardenRequest } from "./lib/history.mjs"
@@ -11,6 +11,7 @@ import { providerModels, seedModels } from "./lib/models.mjs"
 // adds is the model list Google says the account can call, requests signed
 // with the gcloud user's own token, and the promotional-credit balance.
 const ID = "gcp-ai"
+const RETRY_CREDITS = { id: "retry-credits", label: "Retry credits" }
 
 // Two Google accounts can share one Magpie row: the host keeps each sign-in as
 // its own account and calls these hooks once per account, handing that
@@ -135,7 +136,8 @@ function endorse(identity, location, owner) {
 export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => {
   const client = input.client
   let configured = {}
-  return {
+  const canRetryCredits = input.magpie?.cardActions === true
+  const hooks = {
     // The row's name, protocol and the list it starts with. Magpie lists a
     // plugin provider from what this hook gives it, so a row configured with no
     // models stays empty until someone presses Fetch models; the seed is
@@ -201,6 +203,7 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
                 // resolve to the project and profile it used.
                 configured = { ...configured, options: { ...(configured.options ?? {}), ...options } }
                 const record = { type: "success", access: "", refresh: "", expires: 0, source: "gcloud", authMode: identity.authMode, project: identity.project, billingAccount: options.billingAccount, profile: options.profile, ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}), creditsSession: identity.creditsSession }
+                if (identity.creditsSession === "ready") record.creditsSignedInAt = Date.now()
                 // Each account's ADC lives in its own directory: without this
                 // the next sign-in would resolve against another account's.
                 if (identity.cloudsdkConfig) record.cloudsdkConfig = identity.cloudsdkConfig
@@ -270,7 +273,7 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
           },
         }
       },
-      async usage(getAuth, provider = configured) {
+      async usage(getAuth, provider = configured, { forceCredits = false } = {}) {
         try {
           const auth = await getAuth()
           if (!auth) return { error: "GCP AI is not signed in", signIn: "kept" }
@@ -309,7 +312,9 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
             }
           }
           if (aliased) options.consoleAccount = mapped
-          const credits = await fetchCredits(options)
+          const credits = await fetchCredits({
+            ...options, force: forceCredits, holdConsoleSignIn: canRetryCredits, creditsSignedInAt: auth.creditsSignedInAt,
+          })
           // A browser read can outlive a sign-out or replacement: its result
           // is dropped before any label is updated or balance returned.
           if (JSON.stringify(await getAuth()) !== JSON.stringify(saved)) {
@@ -325,10 +330,20 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
           // usage().user is how Magpie shows the account where it differs from
           // the account's key; the key itself stays accountId.
           return { ...usageOf(credits), ...(user ? { user } : {}) }
-        } catch (error) { return { error: error.message, signIn: "kept" } }
+        } catch (error) {
+          const retry = canRetryCredits && error.code === CONSOLE_SIGN_IN_REQUIRED
+          return { error: error.message, signIn: "kept", ...(retry ? { actions: [RETRY_CREDITS] } : {}) }
+        }
+      },
+      async action(getAuth, provider, { id } = {}) {
+        if (!canRetryCredits || id !== RETRY_CREDITS.id) throw new Error("This GCP AI card has no such action")
+        const usage = await hooks.auth.usage(getAuth, provider, { forceCredits: true })
+        if (usage.error) throw new Error(usage.error)
+        return { message: "Google Cloud credits refreshed" }
       },
     },
   }
+  return hooks
 }
 
 export default GoogleVertexAuthPlugin

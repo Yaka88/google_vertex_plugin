@@ -26,7 +26,7 @@ const state = JSON.parse(readFileSync(process.env.VERTEX_TEST_GCLOUD, "utf8"))
 const config = process.env.CLOUDSDK_CONFIG || join(process.env.HOME, ".config", "gcloud")
 const args = process.argv.slice(2)
 appendFileSync(state.log, JSON.stringify(args) + "\\n")
-if (state.fail) { process.stderr.write("SECRET-ERROR-OUTPUT"); process.exit(1) }
+if (state.fail) { process.stderr.write(state.stderr ?? "SECRET-ERROR-OUTPUT"); process.exit(1) }
 // A token belongs to the account whose ADC is in the directory it is read
 // from. An ADC login writes that account beside the file it writes, so the
 // token still names the right account after the directory is renamed.
