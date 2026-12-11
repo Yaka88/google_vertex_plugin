@@ -138,8 +138,28 @@ test("a billing account named as JPY reads yen, and a ¥ is never guessed", () =
   assert.equal(parseCreditTables([{ headers, rows: [row("a", "$1,234.56", "$2,000.00"), row("b", "USD 1.00"), row("c", "2.00 USD")] }], { now }).remaining, 1237.56)
 })
 
+test("a billing account named as TRY reads Turkish lira and names the setting when read as USD", () => {
+  const lira = (id, remaining, original = "₺14,950.15", status = "Available") => row(id, remaining, original, status)
+  const result = parseCreditTables([
+    { headers, rows: [lira("a", "₺14,910.55", "₺14,950.15"), lira("b", "TRY 506.78", "₺506.78"), lira("c", "0.00 TRY", "₺100.00", "Exhausted")] },
+  ], { now, currency: "TRY", billingAccount: "AAAAAA-BBBBBB-CCCCCC" })
+  assert.equal(result.currency, "TRY")
+  assert.equal(result.remaining, 15417.33)
+  assert.equal(result.original, 15556.93)
+  const usage = usageOf(result)
+  assert.equal(usage.balance, "₺15417.33 TRY")
+  assert.equal(usage.windows[0].display, "₺15417.33 remaining / ₺15556.93 TRY")
+  assert.equal(usage.windows[0].unit, "TRY")
+  // Reading a Turkish lira table as default USD names TRY and the exact setting.
+  assert.throws(() => parseCreditTables([{ headers, rows: [lira("a", "₺14,910.55")] }], { now, billingAccount: "AAAAAA-BBBBBB-CCCCCC" }),
+    /are in TRY, not USD; set billingCurrencies to \{ "AAAAAA-BBBBBB-CCCCCC": "TRY" \}/)
+  // A USD page read as TRY is not taken as lira either.
+  assert.throws(() => parseCreditTables([{ headers, rows: [row("a", "$10.00")] }], { now, currency: "TRY", billingAccount: "AAAAAA-BBBBBB-CCCCCC" }), /are in USD, not TRY/)
+})
+
 test("billingCurrencies names a supported currency for a valid billing account", () => {
   assert.deepEqual([...billingCurrenciesOf({ "aaaaaa-bbbbbb-cccccc": "jpy" })], [["AAAAAA-BBBBBB-CCCCCC", "JPY"]])
+  assert.deepEqual([...billingCurrenciesOf({ "aaaaaa-bbbbbb-cccccc": "try" })], [["AAAAAA-BBBBBB-CCCCCC", "TRY"]])
   assert.throws(() => billingCurrenciesOf({ "AAAAAA-BBBBBB-CCCCCC": "CNY" }), /not a currency this plugin reads/)
   assert.throws(() => billingCurrenciesOf({ "not-an-account": "JPY" }), /billingCurrencies/)
   assert.throws(() => billingCurrenciesOf("JPY"), /billingCurrencies must be an object/)

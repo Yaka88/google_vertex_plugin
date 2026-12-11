@@ -102,13 +102,13 @@ If Console's ID cannot be read and the shown email differs, you can map the save
 
 A project's entry wins over a row's `billingAccount` and `VERTEX_BILLING_ACCOUNT`, which apply to every project.
 
-**A billing account in yen?** The credits are read in US dollars unless the billing account is named as Japanese yen (USD and JPY are the two currencies read; nothing is converted):
+**A billing account in yen or Turkish lira?** The credits are read in US dollars unless the billing account is named as another supported currency (`USD`, `JPY`, and `TRY` are read; nothing is converted):
 
 ```json
-{ "billingCurrencies": { "AAAAAA-BBBBBB-CCCCCC": "JPY" } }
+{ "billingCurrencies": { "AAAAAA-BBBBBB-CCCCCC": "JPY", "DDDDDD-EEEEEE-FFFFFF": "TRY" } }
 ```
 
-A ¥ is never taken for yen on its own, since the Console writes Chinese yuan with the same sign: a ¥ table read as USD names the setting instead. Yen balances show as, for example, `¥8500 JPY`.
+A ¥ is never taken for yen on its own, since the Console writes Chinese yuan with the same sign: a ¥ table read as USD names the setting instead. Non-USD balances show with their own symbol and code, for example `¥8500 JPY` or `₺14910.55 TRY`.
 
 **"The Cloud Console page was translated by Chrome" or "columns are not the English ones"?** The table is read by its English column names. Turn off translation for `console.cloud.google.com` in the plugin's Chrome profile (in the translate icon in the address bar: *Never translate this site*), and retry.
 
