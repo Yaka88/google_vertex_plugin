@@ -3,6 +3,7 @@ import { CONSOLE_SIGN_IN_REQUIRED, defaultProfile, validateProject } from "./lib
 import { resolveIdentity, startLogin, tokenProvider, identityOf } from "./lib/credentials.mjs"
 import { consoleAccountFor, fetchCredits, usageOf } from "./lib/credits.mjs"
 import { hardenRequest } from "./lib/history.mjs"
+import { BUDGET_UNSUPPORTED, hardenThinking } from "./lib/thinking.mjs"
 import { testEndpoint } from "./lib/endpoint.mjs"
 import { providerModels, seedModels } from "./lib/models.mjs"
 
@@ -245,8 +246,10 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
             if (!geminiRoute(url.pathname, allowed.pathname)) throw new Error("Refusing to send a Vertex credential to a route the Gemini endpoint does not serve")
             // Gemini's history rules: a conversation ending or opening with
             // the model's turn, or a tool's response beside the user's words,
-            // is sent in the shape Vertex takes instead of answered 400 (#734)
-            const { request, body: hardened } = await hardenRequest(asked)
+            // is sent in the shape Vertex takes instead of answered 400 (#734).
+            // Gemini Helium's thinkingConfig takes a level, not a budget: the
+            // budget an agent asked for becomes that level on the way out.
+            const { request, body: hardened, parsed } = await hardenRequest(asked)
             const headers = new Headers(request.headers)
             headers.delete("x-goog-api-key")
             headers.delete("x-api-key")
@@ -260,7 +263,27 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
             const send = (body) => body === undefined
               ? fetch(new Request(request, { headers, redirect: "error" }))
               : fetch(new Request(request.url, { method: request.method, headers, body, redirect: "error", signal: request.signal }))
-            const response = await send()
+            let response = await send()
+            // A model that isn't in the level-only list can still refuse the
+            // budget: read that 400, send the same body with a level instead.
+            if (response.status === 400 && parsed && hardened === undefined) {
+              const refusal = await response.clone().text().catch(() => "")
+              const rewritten = BUDGET_UNSUPPORTED.test(refusal) ? hardenThinking(parsed) : { changed: false }
+              if (rewritten.changed) {
+                await response.body?.cancel().catch(() => {})
+                const body = JSON.stringify(rewritten.body)
+                const leveled = new Headers(headers)
+                leveled.delete("content-length")
+                response = await fetch(new Request(request.url, { method: request.method, headers: leveled, body, redirect: "error", signal: request.signal }))
+                if (response.status === 401 && canRetry) {
+                  await response.body?.cancel().catch(() => {})
+                  headers.delete("content-length")
+                  headers.set("authorization", `Bearer ${await getToken.refresh()}`)
+                  return send(body)
+                }
+                return response
+              }
+            }
             if (response.status !== 401) return response
             if (!canRetry) {
               getToken.invalidate()

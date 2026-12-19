@@ -125,6 +125,25 @@ test("the loader's fetch sends Vertex the hardened conversation (#734)", { timeo
     assert.deepEqual(got.contents.at(-1), { role: "user", parts: [{ text: CONTINUE_TEXT }] })
     assert.deepEqual(got.systemInstruction, endsWithModel().systemInstruction)
 
+    // A model whose id isn't in the level-only list still refuses a budget:
+    // the same body goes out again with thinkingLevel instead (#helium).
+    const budgeted = JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig: { thinkingConfig: { thinkingBudget: 8192 } } })
+    const budgetCalls = []
+    globalThis.fetch = async (input, init) => {
+      const url = String(input?.url ?? input)
+      const text = input instanceof Request ? await input.text() : String(init?.body ?? "")
+      budgetCalls.push({ url, text })
+      sent.push({ url, text })
+      if (url.includes(":generateContent") && JSON.parse(text).generationConfig?.thinkingConfig?.thinkingBudget !== undefined) {
+        return Response.json({ error: { code: 400, message: "thinking budget is not supported", status: "INVALID_ARGUMENT" } }, { status: 400 })
+      }
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] })
+    }
+    const leveled = await call("generateContent", budgeted)
+    assert.equal(leveled.status, 200, await leveled.clone().text())
+    assert.equal(budgetCalls.filter((c) => c.url.includes(":generateContent")).length, 2, "one refusal, one retry")
+    assert.deepEqual(JSON.parse(budgetCalls.at(-1).text).generationConfig.thinkingConfig, { thinkingLevel: "medium" })
+
     const fine = JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hi" }] }] })
     assert.equal((await call("generateContent", fine)).status, 200)
     assert.equal(sent.at(-1).text, fine)
