@@ -210,7 +210,7 @@ The plugin asks Google for your model list with your credentials, sends inferenc
 
 The plugin's development history is at [github.com/Yaka88/google_vertex_plugin](https://github.com/Yaka88/google_vertex_plugin); releases are served from this repository.
 
-- **0.2.13** — Merges official 0.2.8–0.2.13: tool schemas with `$ref` loops are repaired, a shared Chromium runtime replaces the old CDP layer, a removed account can sign in again, and external Chromium and credits-bridge modes are opt-in. The fork keeps its credits fixes (welcome-only trial balance, reload retry, transient empty table) and the Gemini Helium `thinkingLevel` rewrite.
+- **0.2.13** — Merges official 0.2.8–0.2.13: tool schemas with `$ref` loops are repaired, a shared Chromium runtime replaces the old CDP layer, a removed account can sign in again, and external Chromium and credits-bridge modes are opt-in. The fork keeps its credits fixes (welcome-only trial balance, reload retry, transient empty table).
 - **0.2.7** — The official 0.2.6 and 0.2.7 are merged in: a failed `gcloud` call reports its exit code and a known reason and never echoes its output, and an expired Console session pauses credit reads until **Retry credits** or a new sign-in. The fork's own credits fixes are kept: the page is read again after the Console reloads it, and a trial account counts its welcome credit but not a monthly benefit.
 - **0.2.4** — The credits page is read again after the Console reloads it, and a trial account counts its welcome credit but not a monthly benefit.
 - **0.2.3** — A Linux zombie process no longer holds the plugin's profile lock.
