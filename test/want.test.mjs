@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import test from "./serial.mjs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { take, wanted } from "../lib/lock.mjs"
+import { until } from "./until.mjs"
 
 // A browser kept between reads still holds the profile's lock. Another process
 // that wants the profile must not have to wait out the whole idle window, so
@@ -18,9 +19,16 @@ test("a waiter is visible to the holder, and taking the lock clears it", async (
     assert.equal(await wanted(file), 0)
 
     // A second taker cannot have the lock, and leaves a mark that it is waiting.
+    // The mark is waited for, not a fixed 200ms: on a busy machine the waiter's
+    // first write can come later (plugins#2029). It writes the mark again on
+    // every poll, so a file time coarser than Date.now() is passed too.
+    let failed
     const waiter = take(file, { timeout: 5000, poll: 20 })
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    assert.ok((await wanted(file)) > takenAt, "the wait is not visible to the holder")
+    waiter.catch((error) => { failed = error })
+    await until(async () => {
+      if (failed) throw failed
+      return (await wanted(file)) > takenAt
+    }, "the wait is not visible to the holder")
 
     await release()
     const second = await waiter

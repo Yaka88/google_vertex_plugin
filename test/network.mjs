@@ -4,6 +4,7 @@ import https from "node:https"
 import net from "node:net"
 import tls from "node:tls"
 import { syncBuiltinESMExports } from "node:module"
+import { loopback } from "../../../scripts/loopback.mjs"
 
 // Importable by tests and as --import: the real fetch stays in this module,
 // never on globalThis for a test to restore. Record violations too, since
@@ -15,20 +16,20 @@ function refuse(kind, target) {
   throw new Error(message)
 }
 
-const local = (host) => {
-  const value = String(host ?? "localhost").replace(/^\[|\]$/g, "").toLowerCase()
-  return value === "localhost" || value === "::1" || /^127(?:\.\d{1,3}){3}$/.test(value)
-}
+// Loopback in every spelling, 127/8 mapped into IPv6 included (plugins#2061:
+// page-usage-board's server test fetches its own server at [::FFFF:7F00:1]).
+const local = loopback
 // bun test runs every package's files in one process, so this outlives
 // gcp-ai's tests: another package's fetch to its own loopback server goes on.
 const realFetch = globalThis.fetch
-globalThis.fetch = (input, init) => {
+export const guardedFetch = (input, init) => {
   const target = input?.url ?? input
   let host
   try { host = new URL(String(target)).hostname } catch {}
   if (host === undefined || !local(host)) refuse("fetch", target)
   return realFetch(input, init)
 }
+globalThis.fetch = guardedFetch
 function check(kind, host) {
   if (!local(host)) refuse(kind, host)
 }

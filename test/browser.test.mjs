@@ -1,15 +1,21 @@
 import "./network.mjs"
+import { restoreFetchAfterEach } from "./restore-fetch.mjs"
 import assert from "node:assert/strict"
+import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import test from "node:test"
-import { assertConsoleSession, chromeExecutable, closeKeptBrowsers as endKeptBrowsers, extractProjectId, extractAccount, extractConsoleIdentity, openBrowser, routeAll, withPage } from "../lib/browser.mjs"
+import test from "./serial.mjs"
+import { assertConsoleSession, chromeExecutable, closeKeptBrowsers as endKeptBrowsers, extractProjectId, extractAccount, extractConsoleIdentity, openBrowser, openSignInWindow, routeAll, safeGoto, withPage } from "../lib/browser.mjs"
 
 // A kept browser is meant to outlive one read; a test that opens several must
 // not leave them running behind it.
 process.env.VERTEX_CHROME_IDLE = "0"
+if (process.env.BROWSER_TEST && process.env.BROWSER_TEST !== "1") process.env.VERTEX_CHROME_PATH ||= process.env.BROWSER_TEST
 import { discoverBillingAccount, fetchCredits, usageOf } from "../lib/credits.mjs"
+
+restoreFetchAfterEach()
 
 // Chrome's services run outside routeAll. Deny external name resolution at
 // launch, as one argv value (no shell quotes), for every test browser.
@@ -192,7 +198,7 @@ test("a second read on one profile is a tab of the browser the first left open",
     const profile = join(directory, "profile")
     const seen = []
     const read = (label) => withPage({ profile, launchArgs }, async (page) => {
-      seen.push({ label, connection: page.connection, pid: page.connection.child.pid, targetId: page.targetId })
+      seen.push({ label, connection: page.browser(), pid: page.browser().child.pid, targetId: page.targetId })
       await routeAll(page, pageFor(() => "<h1>Google Cloud Console</h1>"))
       await page.goto("https://console.cloud.google.com/")
       return label
@@ -203,7 +209,7 @@ test("a second read on one profile is a tab of the browser the first left open",
     // Same Chrome process, so the second read paid for a tab and nothing else.
     assert.equal(seen[0].pid, seen[1].pid)
     assert.equal(seen[0].connection, seen[1].connection)
-    assert.equal(seen[0].connection.closed, false)
+    assert.equal(seen[0].connection.exited, false)
     // Each read got its own target, and the first one's is gone: what was kept
     // is the browser, never the tab a read used.
     assert.notEqual(seen[0].targetId, seen[1].targetId)
@@ -515,4 +521,79 @@ test("a pinned profile directory is the Chrome profile every read opens", { time
     await endKeptBrowsers()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test("a quoted browser path shares the sign-in window's pinned profile with credit reads", needsBrowser, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "vertex-browser-profile-share-"))
+  const previous = process.env.VERTEX_CHROME_PATH
+  t.after(async () => {
+    if (previous === undefined) delete process.env.VERTEX_CHROME_PATH
+    else process.env.VERTEX_CHROME_PATH = previous
+    await rm(directory, { recursive: true, force: true })
+  })
+  process.env.VERTEX_CHROME_PATH = `"${await chromeExecutable()}"`
+  const options = { profile: join(directory, "profile"), profileDirectory: "Profile 1", headless: true }
+  const { promise: ready, resolve } = Promise.withResolvers()
+  const server = createServer((request, response) => {
+    if (request.url === "/signin") {
+      response.writeHead(302, { "Set-Cookie": "account=reader; Max-Age=3600", Location: "/done" })
+    }
+    response.end(request.headers.cookie ?? "")
+    if (request.url === "/done") resolve(request.headers.cookie)
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  t.after(() => server.close())
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const window = await openSignInWindow({ ...options, url: `${origin}/signin` })
+  let timer
+  try {
+    const sent = await Promise.race([
+      ready,
+      window.ended.then(error => { throw error ?? new Error("Sign-in window closed early") }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Sign-in timed out")), 15000) }),
+    ])
+    assert.equal(sent, "account=reader", "cookie missing before shutdown")
+  } finally {
+    clearTimeout(timer)
+    await window.close()
+  }
+  const browser = await openBrowser(options)
+  t.after(() => browser.close())
+  const saved = (await browser.context.cookies()).find(c => c.name === "account" && c.domain === "127.0.0.1")
+  assert.equal(saved?.value, "reader", "cookie missing from the reopened profile")
+  await browser.page.goto(`${origin}/read`)
+  await browser.page.waitForURL(url => url === `${origin}/read`, { timeout: 5000 })
+  assert.equal(await browser.page.evaluate(() => document.body.innerText), "account=reader")
+})
+
+test("safeGoto accepts a CDP abort caused by a replacement navigation", needsBrowser, async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "vertex-browser-abort-"))
+  t.after(() => rm(profile, { recursive: true, force: true }))
+  const server = createServer((_, response) => response.writeHead(204).end())
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  t.after(() => server.close())
+  const browser = await openBrowser({ profile })
+  t.after(() => browser.close())
+  const target = `http://127.0.0.1:${server.address().port}/`
+  await assert.rejects(browser.page.goto(target), /ERR_ABORTED|navigation was replaced/)
+  await safeGoto(browser.page, target)
+})
+
+test("a disconnected browser backs off credit reads even when ordinary failure caching is disabled", needsBrowser, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "vertex-browser-disconnected-"))
+  const previousCache = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = directory
+  t.after(async () => {
+    if (previousCache === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previousCache
+    await rm(directory, { recursive: true, force: true })
+  })
+  const profile = join(directory, "profile")
+  const browser = await openBrowser({ profile, launchArgs })
+  await browser.close()
+  const options = { browser, profile, billingAccount: "AAAAAA-BBBBBB-CCCCCC", failureTtl: 0, transientTtl: 900 }
+  await assert.rejects(fetchCredits(options), { code: "cdp_closed" })
+  await assert.rejects(fetchCredits(options), { remembered: true })
 })

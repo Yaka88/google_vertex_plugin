@@ -1,15 +1,17 @@
 import "./network.mjs"
+import { restoreFetchAfterEach } from "./restore-fetch.mjs"
 import assert from "node:assert/strict"
 import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import test from "node:test"
+import test from "./serial.mjs"
 import { runInNewContext } from "node:vm"
 import plugin from "../index.mjs"
-import { assertConsoleSession, safeGoto } from "../lib/browser.mjs"
-import { Browser } from "../lib/cdp.mjs"
+import { assertConsoleSession } from "../lib/browser.mjs"
 import { fetchCredits } from "../lib/credits.mjs"
 import { fakeGcloud } from "./gcloud.mjs"
+
+restoreFetchAfterEach()
 
 const timeout = () => Object.assign(new Error("Timed out after 100ms waiting for the page"), { name: "TimeoutError" })
 
@@ -229,17 +231,6 @@ test("the quota card can retry a paused credit read and keeps the Vertex sign-in
   // before Chrome can launch.
   await writeFile(f.options.profile, "")
   await assert.rejects(auth.action(getAuth, undefined, { id: "retry-credits" }), /EEXIST.*profile/i)
-})
-
-test("safeGoto accepts a CDP abort caused by a replacement navigation", async () => {
-  const browser = new Browser({}, {
-    async send(method) {
-      if (method === "Page.navigate") return { errorText: "net::ERR_ABORTED" }
-      return {}
-    },
-  })
-  const page = await browser.attach("credits")
-  await safeGoto(page, "https://console.cloud.google.com/billing/credits")
 })
 
 test("a closed Chrome connection while waiting for the table uses the transient retry delay", async (t) => {

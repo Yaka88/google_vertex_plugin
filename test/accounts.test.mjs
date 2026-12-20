@@ -1,12 +1,15 @@
-import "./network.mjs"
+import { guardedFetch } from "./network.mjs"
+import { restoreFetchAfterEach } from "./restore-fetch.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import test from "node:test"
+import test from "./serial.mjs"
 import plugin from "../index.mjs"
 import { adcDirectoryFor, identityOf } from "../lib/credentials.mjs"
 import { fakeGcloud } from "./gcloud.mjs"
+
+restoreFetchAfterEach()
 
 // A Google Account whose email changed keeps its `sub`: Google documents `sub`
 // as "unique among all Google Accounts and never reused" and says "a Google
@@ -18,11 +21,10 @@ const billingAccount = "AAAAAA-BBBBBB-CCCCCC"
 
 async function fixture(t, mode = "adc") {
   const gcloud = await fakeGcloud()
-  const originalFetch = globalThis.fetch
   const cache = process.env.XDG_CACHE_HOME
   process.env.XDG_CACHE_HOME = join(gcloud.directory, "cache")
   t.after(async () => {
-    globalThis.fetch = originalFetch
+    globalThis.fetch = guardedFetch
     if (cache === undefined) delete process.env.XDG_CACHE_HOME
     else process.env.XDG_CACHE_HOME = cache
     await gcloud.close()

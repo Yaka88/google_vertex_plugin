@@ -1,6 +1,7 @@
 import "./network.mjs"
+import { restoreFetchAfterEach } from "./restore-fetch.mjs"
 import assert from "node:assert/strict"
-import test from "node:test"
+import test from "./serial.mjs"
 import plugin from "../index.mjs"
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
@@ -15,6 +16,8 @@ import { billingCurrenciesOf, consoleAccountFor, parseCreditTables, usageOf } fr
 import { availableModels, toProviderModels } from "../lib/models.mjs"
 import { assertConsoleSession } from "../lib/browser.mjs"
 import { main } from "../lib/fetch_credits.mjs"
+
+restoreFetchAfterEach()
 
 // Promise.withResolvers is Node 22. The suite still runs on Node 20.
 function deferred() {
@@ -631,7 +634,7 @@ test("auto mode prefers ADC like official Vertex clients, takes its quota projec
   } finally { globalThis.fetch = original; await fixture.close() }
 })
 
-test("a sign-in resolves the Google subject before rejecting an existing ADC account", { timeout: 30000 }, async () => {
+test("a sign-in resolves the Google subject, then renews the existing ADC of that account", { timeout: 30000 }, async () => {
   const fixture = await fakeGcloud()
   let login
   const original = globalThis.fetch
@@ -656,12 +659,14 @@ test("a sign-in resolves the Google subject before rejecting an existing ADC acc
     }
     login = await startLogin({ adcRoot: root, account: "user@example.com" }, openWindow)
     const result = await login.result
-    assert.equal(result.creditsSession, "unavailable")
-    assert.match(result.warning, /already signed in|ADC already existed/i)
-    // Consent identifies the subject in a staging directory. The original ADC
-    // is never overwritten, even though another consent window was opened.
+    assert.equal(result.warning, undefined)
+    assert.equal(result.creditsSession, "ready")
+    assert.equal(result.cloudsdkConfig, own)
+    // Consent identifies the subject in a staging directory, and only then
+    // does its ADC replace the account's own, in one rename.
     assert.equal(visited.length, 1)
-    assert.equal(await readFile(join(own, "application_default_credentials.json"), "utf8").then((text) => JSON.parse(text).refresh_token), "refresh")
+    assert.equal(await readFile(join(own, "application_default_credentials.json"), "utf8").then((text) => JSON.parse(text).approved), "user@example.com")
+    assert.deepEqual(await readdir(root), ["adc-user-example-com"])
   } finally { await login?.close(); globalThis.fetch = original; await fixture.close() }
 })
 
@@ -779,7 +784,7 @@ const mockFetch = (projects = [{ projectId: "example-project", name: "Example Pr
   return { ok: false, status: 404 }
 }
 
-test("a named sign-in saves its own ADC and refuses a later duplicate", { timeout: 30000 }, async () => {
+test("a named sign-in saves its own ADC and a later one renews it", { timeout: 30000 }, async () => {
   const fixture = await fakeGcloud()
   let login
   let duplicate
@@ -801,9 +806,11 @@ test("a named sign-in saves its own ADC and refuses a later duplicate", { timeou
     assert.equal(JSON.parse(saved).approved, account)
     assert.equal(await adcDirectoryOwnedBy(account, root), own)
     duplicate = await startLogin({ adcRoot: root, account }, signInWindowOf(visited))
-    assert.match((await duplicate.result).warning, /already signed in/)
+    assert.deepEqual(await duplicate.result, {
+      project: "example-project", account, accountId: account, subject: "google-user-1", source: "gcloud", authMode: "adc", cloudsdkConfig: own, creditsSession: "ready",
+    })
     assert.equal(visited.length, 2)
-    assert.equal(await readFile(file, "utf8"), saved)
+    assert.equal(JSON.parse(await readFile(file, "utf8")).approved, account)
     assert.deepEqual(await readdir(root), ["adc-me-example-com"])
   } finally { await login?.close(); await duplicate?.close(); globalThis.fetch = original; await fixture.close() }
 })
@@ -845,9 +852,11 @@ for (const named of [true, false]) {
         assert.equal(await adcDirectoryOwnedBy(account, root), directory)
         assert.equal(await adcDirectoryToCreate(account, root), directory)
         assert.equal(await tokenProvider({ authMode: "adc", cloudsdkConfig: directory })(), account)
-        const duplicate = await signIn(account)
-        assert.equal(duplicate.project, undefined)
-        assert.match(duplicate.warning, /already signed in/)
+        // Signing in again renews the account's own ADC, never the other's.
+        const again = await signIn(account)
+        assert.equal(again.project, "example-project")
+        assert.equal(again.account, account)
+        assert.equal(again.cloudsdkConfig, directory)
       }
       assert.equal(await readFile(join(plain, "application_default_credentials.json"), "utf8"), saved)
       assert.equal(JSON.parse(await readFile(join(hashed, "application_default_credentials.json"), "utf8")).approved, second)

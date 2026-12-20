@@ -28,9 +28,14 @@ const args = process.argv.slice(2)
 appendFileSync(state.log, JSON.stringify(args) + "\\n")
 if (state.fail) { process.stderr.write(state.stderr ?? "SECRET-ERROR-OUTPUT"); process.exit(1) }
 // A token belongs to the account whose ADC is in the directory it is read
-// from. An ADC login writes that account beside the file it writes, so the
-// token still names the right account after the directory is renamed.
+// from: the one the ADC file was approved as, so the file moved alone into
+// another directory still names its account. A seeded directory names it
+// beside the file, so a rename of the directory does not change the answer.
 const written = (() => {
+  try {
+    const approved = JSON.parse(readFileSync(config + "/application_default_credentials.json", "utf8")).approved
+    if (approved) return approved
+  } catch {}
   try { return readFileSync(config + "/.fixture-account", "utf8").trim() } catch { return undefined }
 })()
 // ADC's token command fails when the directory holds no ADC, as gcloud's does.

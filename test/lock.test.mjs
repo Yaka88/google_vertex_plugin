@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import test from "./serial.mjs"
 import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { abandoned, apart, take } from "../lib/lock.mjs"
+import { abandoned, apart, take, wanted } from "../lib/lock.mjs"
+import { until } from "./until.mjs"
 
 // Two accounts on one Chrome profile are read one after the other, and magpie
 // may run each account's read in a process of its own — so the lock that keeps
@@ -18,7 +19,12 @@ test("a lock held by another process is waited for, then taken", async () => {
     // A second taker does not fail: it waits, and gets the lock once released.
     let taken = false
     const waiter = take(file, { poll: 20 }).then((done) => { taken = true; return done })
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    // The waiter has found the lock held and marked that it waits: it has
+    // tried and did not get it.
+    await until(async () => {
+      assert.equal(taken, false, "the waiter took a lock that is still held")
+      return (await wanted(file)) > 0
+    }, "the waiter's mark")
     assert.equal(taken, false)
     await release()
     const second = await waiter
@@ -37,11 +43,17 @@ test("releasing twice frees the lock once, and the gap counts from the release",
     const held = await take(file)
     await release()
     await assert.rejects(take(file, { timeout: 50, poll: 10 }), /still using|retry shortly/)
+    const letGo = Date.now()
     await held()
-    // The recorded release time is what the next reader waits out.
-    const before = Date.now()
+    // The release records its own moment, and that is what the next reader
+    // waits out: the wait ends 300ms after it, however late apart is called
+    // (plugins#2028). A clock read after held() returns would take any delay
+    // since the release off the measured wait.
+    const since = Date.parse(await readFile(`${file}.since`, "utf8"))
+    assert.ok(since >= letGo - 1 && since <= Date.now(), "the release time is when held() let go")
     await apart(file, 300)
-    assert.ok(Date.now() - before >= 250)
+    // A timer may fire up to a millisecond before Date.now() says it is due.
+    assert.ok(Date.now() >= since + 300 - 2, `apart returned ${since + 300 - Date.now()}ms early`)
     await apart(file, 0)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
