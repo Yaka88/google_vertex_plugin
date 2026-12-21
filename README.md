@@ -135,7 +135,7 @@ These go in the `gcp-ai` provider's `options` or the plugin's options (the provi
 | `VERTEX_CHROME_GAP` | `0` seconds between one process closing Chrome and the next opening the profile |
 | `VERTEX_CREDITS_CACHE_TTL` | `300` seconds |
 | `VERTEX_CREDITS_FAILURE_TTL` | `1200` seconds for other errors, also used for expired sessions on hosts without a retry button |
-| `VERTEX_CREDITS_TRANSIENT_TTL` | `900` seconds before retrying a network or Chrome failure, doubling up to four hours by default |
+| `VERTEX_CREDITS_TRANSIENT_TTL` | `60` seconds before retrying a network or Chrome failure, doubling up to four hours by default |
 | `VERTEX_MODELS_CACHE_TTL` | `21600` seconds (6 hours) |
 
 A machine-wide `CLOUDSDK_CONFIG` is never read. It would point every account at one ADC, and a sign-in there would overwrite credentials the plugin didn't write; the plugin only uses its own `<config>/gcp-ai/adc-<account>` directories.

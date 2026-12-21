@@ -177,12 +177,12 @@ test("a new Console sign-in releases the old failure and a later expiration paus
   assert.equal(f.attempts(), 3)
 })
 
-test("Chrome startup failures back off from fifteen minutes to four hours and reset after success", async (t) => {
+test("Chrome startup failures back off from one minute to four hours and reset after success", async (t) => {
   const f = await fixture(t)
   f.setPage(new Error("Chrome did not open a page"))
   const failure = /Chrome did not open a page/
   await assert.rejects(f.read(), failure)
-  for (const delay of [900, 1800, 3600, 7200, 14400, 14400]) {
+  for (const delay of [60, 120, 240, 480, 960, 1920, 3840, 7680, 14400, 14400]) {
     const before = f.attempts()
     f.advance(delay - 1)
     await assert.rejects(f.read(), failure)
@@ -199,7 +199,7 @@ test("Chrome startup failures back off from fifteen minutes to four hours and re
   f.setPage(timeout())
   await assert.rejects(f.read(), /Timed out/)
   const before = f.attempts()
-  f.advance(899)
+  f.advance(59)
   await assert.rejects(f.read(), /Timed out/)
   assert.equal(f.attempts(), before)
   f.advance(1)
@@ -212,7 +212,7 @@ test("a Console page that never became ready can recover without a new sign-in",
   f.setPage("loading")
   await assert.rejects(f.read(), /Timed out waiting for the Google Cloud Console/)
   f.setPage("ready")
-  f.advance(900)
+  f.advance(60)
   assert.equal((await f.read()).remaining, 12)
 })
 
@@ -238,7 +238,7 @@ test("a closed Chrome connection while waiting for the table uses the transient 
   f.setTableError(new Error("Chrome closed the debugging connection"))
   await assert.rejects(f.read(), /Chrome closed the debugging connection/)
   f.setTableError(undefined)
-  f.advance(900)
+  f.advance(60)
   assert.equal((await f.read()).remaining, 12)
 })
 
@@ -249,7 +249,7 @@ test("blank and unavailable Google Accounts pages use the transient retry delay"
     await assert.rejects(f.read({ force: true }), { name: "TimeoutError" })
   }
   f.setPage("ready")
-  f.advance(1799)
+  f.advance(119)
   await assert.rejects(f.read(), /Timed out waiting for the Google Cloud Console/)
   assert.equal(f.attempts(), 2)
   f.advance(1)
