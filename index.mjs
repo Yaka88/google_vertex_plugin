@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises"
 import { CONSOLE_SIGN_IN_REQUIRED, cdpEndpoint, defaultProfile, validateProject } from "./lib/browser.mjs"
 import { resolveIdentity, startLogin, tokenProvider, identityOf } from "./lib/credentials.mjs"
 import { consoleAccountFor, fetchCredits, usageOf } from "./lib/credits.mjs"
-import { hardenRequest } from "./lib/history.mjs"
+import { hardenRequest, CONVERSATION_ROUTE } from "./lib/history.mjs"
+import { BUDGET_UNSUPPORTED, budgetAsLevel } from "./lib/thinking.mjs"
 import { testEndpoint } from "./lib/endpoint.mjs"
 import { providerModels, seedModels } from "./lib/models.mjs"
 
@@ -263,7 +264,22 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
             // Gemini's history rules: a conversation ending or opening with
             // the model's turn, or a tool's response beside the user's words,
             // is sent in the shape Vertex takes instead of answered 400 (#734)
-            const { request, body: hardened } = await hardenRequest(asked)
+            let { request, body: hardened } = await hardenRequest(asked)
+            // A thinkingBudget that Gemini 4 (or a generationless id like
+            // gemini-helium) turns away goes out as its thinkingLevel instead.
+            let bodyText = hardened
+            if (bodyText === undefined && request.method === "POST" && CONVERSATION_ROUTE.test(url.pathname)) {
+              try { bodyText = await request.clone().text() } catch {}
+            }
+            if (bodyText !== undefined) {
+              const next = budgetAsLevel(bodyText, url.pathname)
+              if (next !== null) {
+                const h = new Headers(request.headers)
+                h.delete("content-length")
+                request = new Request(request.url, { method: request.method, headers: h, body: next, signal: request.signal })
+                hardened = next
+              }
+            }
             const headers = new Headers(request.headers)
             headers.delete("x-goog-api-key")
             headers.delete("x-api-key")
@@ -272,12 +288,29 @@ export const GoogleVertexAuthPlugin = async (input = {}, pluginOptions = {}) => 
             // Replay a body that is already in memory. Do not clone the request
             // up front: that buffers every body on the chance of a 401. A stream
             // cannot be sent twice, so a 401 on one is returned as it is.
-            const retryBody = replayBody(init, hardened)
-            const canRetry = retryBody !== undefined || request.body == null
+            let retryBody = replayBody(init, hardened)
+            let canRetry = retryBody !== undefined || request.body == null
             const send = (body) => body === undefined
               ? fetch(new Request(request, { headers, redirect: "error" }))
               : fetch(new Request(request.url, { method: request.method, headers, body, redirect: "error", signal: request.signal }))
-            const response = await send()
+            let response = await send()
+            // A model the id check did not recognize can still refuse the
+            // budget: send the same body again with a level, on the same
+            // authenticated headers. The original request's body is already
+            // spent by send(), so the captured bodyText is what goes back.
+            if (response.status === 400 && bodyText !== undefined) {
+              const said = await response.clone().text().catch(() => "")
+              const next = BUDGET_UNSUPPORTED.test(said) ? budgetAsLevel(bodyText, url.pathname, true) : null
+              if (next !== null) {
+                await response.body?.cancel().catch(() => {})
+                hardened = next
+                retryBody = next
+                canRetry = true
+                headers.delete("content-length")
+                response = await send(next)
+                if (response.status !== 401) return response
+              }
+            }
             if (response.status !== 401) return response
             if (!canRetry) {
               getToken.invalidate()
